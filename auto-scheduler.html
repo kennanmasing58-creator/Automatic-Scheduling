@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>School Guidance Auto-Scheduler</title>
+  <style>
+    :root{--bg:#f6f8fb;--card:#fff;--muted:#6b7280;--accent:#4f46e5}
+    body{font-family:Inter,system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:var(--bg);margin:0;padding:24px;color:#111}
+    .wrap{max-width:1100px;margin:0 auto}
+    header{display:flex;align-items:center;gap:16px;margin-bottom:18px}
+    h1{font-size:20px;margin:0}
+    p.lead{margin:0;color:var(--muted)}
+    .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin-top:18px}
+    .card{background:var(--card);padding:14px;border-radius:12px;box-shadow:0 6px 18px rgba(15,23,42,0.06)}
+    label{display:block;font-size:13px;margin-bottom:6px;color:var(--muted)}
+    input,select,textarea{width:100%;padding:8px;border:1px solid #e6e9ef;border-radius:8px;font-size:14px}
+    button{background:var(--accent);color:#fff;padding:10px 12px;border:0;border-radius:10px;cursor:pointer}
+    .muted{color:var(--muted);font-size:13px}
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    th,td{padding:8px;border-bottom:1px solid #eef2ff;text-align:left}
+    .controls{display:flex;gap:8px;flex-wrap:wrap}
+    .small{font-size:12px;padding:6px 8px}
+    .full{grid-column:1/-1}
+    .slot-pill{display:inline-block;padding:6px 8px;border-radius:999px;background:#f3f4f6;margin:4px;font-size:12px}
+    footer{margin-top:16px;color:var(--muted);font-size:13px}
+    @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>School Guidance Auto-Scheduler</h1>
+        <p class="lead">Simple single-file prototype — create counselor availability, student requests, and generate a conflict-free schedule.</p>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h3 style="margin-top:0">Add Counselor</h3>
+        <div style="display:grid;gap:8px">
+          <label>Name <input id="c-name" placeholder="e.g. Ms. Reyes"></label>
+          <label>Specialization <input id="c-spec" placeholder="e.g. career / personal"></label>
+          <label>Available Day <select id="c-day">
+            <option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option>
+          </select></label>
+          <label>From time <input id="c-from" type="time" value="08:00"></label>
+          <label>To time <input id="c-to" type="time" value="12:00"></label>
+          <label>Session length (minutes) <input id="c-slot" type="number" min="10" value="30"></label>
+          <div class="controls">
+            <button id="add-c">Add Counselor</button>
+            <button class="small" id="reset-db" style="background:#ef4444">Reset All</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3 style="margin-top:0">Add Student Request</h3>
+        <div style="display:grid;gap:8px">
+          <label>Student name <input id="s-name" placeholder="e.g. Juan Dela Cruz"></label>
+          <label>Grade/Section <input id="s-grade" placeholder="e.g. 12-STEM"></label>
+          <label>Type <select id="s-type"><option>Academic</option><option>Personal</option><option>Career</option><option>Urgent</option></select></label>
+          <label>Preferred day <select id="s-day"><option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option></select></label>
+          <label>Preferred time (start) <input id="s-time" type="time" value="09:00"></label>
+          <label>Estimated length (minutes) <input id="s-length" type="number" min="10" value="30"></label>
+          <label>Priority (1 high - 5 low) <input id="s-prio" type="number" min="1" max="5" value="3"></label>
+          <div class="controls">
+            <button id="add-s">Add Request</button>
+            <button class="small" id="clear-reqs">Clear Requests</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card full" style="display:flex;flex-direction:column">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <h3 style="margin:0">Data & Actions</h3>
+          <div class="controls">
+            <button id="gen" class="small">Generate Schedule</button>
+            <button id="export" class="small">Export CSV</button>
+          </div>
+        </div>
+
+        <div style="margin-top:12px;display:flex;gap:12px">
+          <div style="flex:1">
+            <strong>Counselors</strong>
+            <div id="c-list" class="muted"></div>
+          </div>
+          <div style="flex:1">
+            <strong>Requests</strong>
+            <div id="r-list" class="muted"></div>
+          </div>
+        </div>
+
+        <hr style="margin:12px 0;border:none;border-top:1px solid #eef2ff">
+
+        <div>
+          <strong>Generated Schedule</strong>
+          <div id="schedule-area" style="margin-top:8px"></div>
+        </div>
+      </section>
+
+    </div>
+
+    <footer>
+      Prototype — stores data in your browser. Not for production. Want features like authentication, persistent DB, or advanced optimization? Tell me which and I'll expand the code.
+    </footer>
+  </div>
+
+<script>
+// Simple in-memory DB (also persisted in localStorage)
+const DB_KEY = 'autoSchedulerDB_v1'
+let state = { counselors: [], requests: [], schedule: [] }
+
+function save(){localStorage.setItem(DB_KEY, JSON.stringify(state))}
+function load(){const s=localStorage.getItem(DB_KEY); if(s) state=JSON.parse(s)}
+load()
+
+// Helpers
+function timeToMinutes(t){const [h,m]=t.split(':').map(Number);return h*60+m}
+function minutesToTime(m){const hh=String(Math.floor(m/60)).padStart(2,'0'); const mm=String(m%60).padStart(2,'0'); return hh+':'+mm}
+
+// UI render
+function renderCounselors(){const el=document.getElementById('c-list'); if(!state.counselors.length){el.innerHTML='<div class="muted">No counselors added</div>';return}
+  el.innerHTML=''
+  state.counselors.forEach((c,idx)=>{
+    const d=document.createElement('div'); d.innerHTML=`<strong>${c.name}</strong> <span class="muted">(${c.spec})</span><div class="slot-pill">${c.day} ${c.from}-${c.to} • ${c.slot}m</div> <button class="small" onclick="removeCoun(${idx})">Remove</button>`
+    el.appendChild(d)
+  })
+}
+function renderRequests(){const el=document.getElementById('r-list'); if(!state.requests.length){el.innerHTML='<div class="muted">No requests</div>';return}
+  el.innerHTML=''
+  state.requests.forEach((r,idx)=>{
+    const d=document.createElement('div'); d.innerHTML=`<strong>${r.student}</strong> <span class="muted">(${r.grade})</span> <div class="slot-pill">${r.day} ${r.time} • ${r.length}m • prio ${r.priority}</div> <button class="small" onclick="removeReq(${idx})">Remove</button>`
+    el.appendChild(d)
+  })
+}
+function renderSchedule(){const el=document.getElementById('schedule-area'); const s=state.schedule; if(!s.length){el.innerHTML='<div class="muted">No schedule generated yet</div>';return}
+  const tbl=['<table><thead><tr><th>Student</th><th>Counselor</th><th>Day</th><th>Start</th><th>End</th><th>Type</th></tr></thead><tbody>']
+  s.forEach(it=>{tbl.push(`<tr><td>${it.student}</td><td>${it.counselor}</td><td>${it.day}</td><td>${it.start}</td><td>${it.end}</td><td>${it.type}</td></tr>`)})
+  tbl.push('</tbody></table>')
+  el.innerHTML=tbl.join('')
+}
+
+// CRUD
+function addCounselor(){const name=document.getElementById('c-name').value.trim(); if(!name)return alert('Please enter counselor name')
+  const spec=document.getElementById('c-spec').value.trim()||'General'
+  const day=document.getElementById('c-day').value
+  const from=document.getElementById('c-from').value
+  const to=document.getElementById('c-to').value
+  const slot=parseInt(document.getElementById('c-slot').value,10)||30
+  if(timeToMinutes(to)<=timeToMinutes(from)) return alert('End time must be after start time')
+  state.counselors.push({name,spec,day,from,to,slot})
+  save(); renderCounselors()
+}
+function removeCoun(i){state.counselors.splice(i,1); save(); renderCounselors()}
+function addRequest(){const student=document.getElementById('s-name').value.trim(); if(!student) return alert('Enter student name')
+  const grade=document.getElementById('s-grade').value
+  const type=document.getElementById('s-type').value
+  const day=document.getElementById('s-day').value
+  const time=document.getElementById('s-time').value
+  const length=parseInt(document.getElementById('s-length').value,10)||30
+  const priority=parseInt(document.getElementById('s-prio').value,10)||3
+  state.requests.push({student,grade,type,day,time,length,priority})
+  save(); renderRequests()
+}
+function removeReq(i){state.requests.splice(i,1); save(); renderRequests()}
+function clearRequests(){if(!confirm('Clear all requests?'))return; state.requests=[]; save(); renderRequests()}
+function resetAll(){if(!confirm('Reset all data (this cannot be undone)?'))return; state={counselors:[],requests:[],schedule:[]}; save(); renderAll()}
+
+// Scheduling algorithm (greedy)
+function generateSchedule(){state.schedule=[]
+  // Build counselor slots
+  const slots = [] // {counselor, day, startMin, endMin}
+  state.counselors.forEach(c=>{
+    const start=timeToMinutes(c.from); const end=timeToMinutes(c.to); const step=c.slot
+    for(let t=start; t+step<=end; t+=step){ slots.push({counselor:c.name, day:c.day, start:t, end:t+step, slot:lengthCheck(step)}) }
+  })
+  // sort slots by day then time
+  const dayOrder = {Monday:1,Tuesday:2,Wednesday:3,Thursday:4,Friday:5}
+  slots.sort((a,b)=> (dayOrder[a.day]-dayOrder[b.day]) || (a.start-b.start))
+
+  // Sort requests by priority then preferred time
+  const reqs = [...state.requests].sort((a,b)=> a.priority - b.priority || timeToMinutes(a.time)-timeToMinutes(b.time))
+
+  const used = new Set() // slotIndex used
+  reqs.forEach(r=>{
+    // find a slot matching day and with enough length
+    for(let i=0;i<slots.length;i++){
+      if(used.has(i)) continue
+      const s = slots[i]
+      if(s.day !== r.day) continue
+      // slot duration
+      const slotDur = s.end - s.start
+      if(slotDur < r.length) continue
+      // check student's preferred start +/- 30 min window
+      const pref = timeToMinutes(r.time)
+      if(Math.abs(s.start - pref) > 60) continue // allow +/- 60 minutes flex
+      // match found
+      used.add(i)
+      state.schedule.push({student:r.student, counselor:s.counselor, day:s.day, start:minutesToTime(s.start), end:minutesToTime(s.start + r.length), type:r.type})
+      break
+    }
+  })
+
+  save(); renderSchedule()
+  if(state.schedule.length===0) alert('No matches found. Try adding counselors, or widen student preferred times.')
+}
+
+function lengthCheck(x){return x}
+
+function exportCSV(){if(!state.schedule.length) return alert('No schedule to export')
+  const rows=[['Student','Counselor','Day','Start','End','Type']]
+  state.schedule.forEach(r=>rows.push([r.student,r.counselor,r.day,r.start,r.end,r.type]))
+  const csv = rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n')
+  const blob=new Blob([csv],{type:'text/csv'}); const url=URL.createObjectURL(blob)
+  const a=document.createElement('a'); a.href=url; a.download='schedule.csv'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url)
+}
+
+// attach events
+document.getElementById('add-c').addEventListener('click',addCounselor)
+document.getElementById('add-s').addEventListener('click',addRequest)
+document.getElementById('gen').addEventListener('click',generateSchedule)
+document.getElementById('export').addEventListener('click',exportCSV)
+document.getElementById('clear-reqs').addEventListener('click',clearRequests)
+document.getElementById('reset-db').addEventListener('click',resetAll)
+
+function renderAll(){renderCounselors(); renderRequests(); renderSchedule()}
+renderAll()
+
+// Preload sample data (only if empty) — helpful for quick testing
+if(!state.counselors.length && !state.requests.length){
+  state.counselors.push({name:'Ms. Reyes',spec:'Personal',day:'Monday',from:'08:00',to:'12:00',slot:30})
+  state.counselors.push({name:'Mr. Cruz',spec:'Career',day:'Tuesday',from:'09:00',to:'15:00',slot:30})
+  state.requests.push({student:'Ana Santos',grade:'12-STEM',type:'Career',day:'Tuesday',time:'09:00',length:30,priority:2})
+  state.requests.push({student:'Marco Li',grade:'11-ABM',type:'Personal',day:'Monday',time:'10:00',length:30,priority:1})
+  save(); renderAll()
+}
+
+</script>
+</body>
+</html>
